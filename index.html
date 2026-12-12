@@ -169,7 +169,10 @@ function monthSums(y,m){let inc=0,out=0,fin=0,fout=0;
   txIn(y,m).forEach(t=>{if(t.type==='in')inc+=+t.amt;else out+=+t.amt});
   return{inc:inc+fin,out:out+fout,fin,fout,tin:inc,tout:out}}
 function yearSums(y){const r={inc:0,out:0,fin:0,fout:0,tin:0,tout:0};for(let m=0;m<12;m++){const s=monthSums(y,m);for(const k in r)r[k]+=s[k]}return r}
-function spent(it,y,m){return S.tx.filter(t=>t.type==='out'&&t.budget===it.id&&(it.kind==='year'||m==null?t.date.slice(0,4)===String(y):t.date.slice(0,7)===ym(y,m))).reduce((a,t)=>a+ +t.amt,0)}
+function spent(it,y,m){const yearly=it.kind==='year'||m==null;
+  let s=S.tx.filter(t=>t.type==='out'&&t.budget===it.id&&(yearly?t.date.slice(0,4)===String(y):t.date.slice(0,7)===ym(y,m))).reduce((a,t)=>a+ +t.amt,0);
+  S.items.filter(f=>f.kind==='fix'&&f.dir!=='in'&&f.budget===it.id).forEach(f=>{if(yearly){for(let k=0;k<12;k++)s+=fixDue(f,y,k)}else s+=fixDue(f,y,m)});
+  return s}
 const NOCAT='Ohne Kategorie';
 function txCat(t){const b=t.budget&&itemOf(t.budget);if(b&&b.cat)return b.cat;if(t.inv)return S.cats.includes('Sparen')?'Sparen':NOCAT;return NOCAT}
 function catSpend(y,m){const r={};const add=(c,v)=>{if(v)r[c||NOCAT]=(r[c||NOCAT]||0)+v};
@@ -267,12 +270,12 @@ function vTx(){const list=txIn(cy,cm).sort((a,b)=>a.date<b.date?1:a.date>b.date?
 /* ================= Budgets ================= */
 function vBud(){const its=S.items.filter(inAcc);
   const fin=its.filter(i=>i.kind==='fix'&&i.dir==='in'),fout=its.filter(i=>i.kind==='fix'&&i.dir!=='in'),mb=its.filter(i=>i.kind==='month'),yb=its.filter(i=>i.kind==='year');
-  const sum=a=>a.reduce((x,i)=>x+perMonth(i),0);const free=sum(fin)-sum(fout)-sum(mb)-sum(yb);
+  const sum=a=>a.reduce((x,i)=>x+perMonth(i),0);const foutFree=fout.filter(f=>!(f.budget&&itemOf(f.budget)));const free=sum(fin)-sum(foutFree)-sum(mb)-sum(yb);
   let h=`<div class="hero" style="margin-top:6px"><div class="lbl">Unverplant pro Monat</div><div class="big num">${E(free)}</div>
-  <div class="split"><div>Fixe Einnahmen<b class="num">${E(sum(fin))}</b></div><div>Fix + Budgets<b class="num">${E(sum(fout)+sum(mb)+sum(yb))}</b></div></div></div>
-  <p class="note">Alles auf einen Monat umgerechnet: Jahresposten zählen mit einem Zwölftel.</p>`;
+  <div class="split"><div>Fixe Einnahmen<b class="num">${E(sum(fin))}</b></div><div>Fix + Budgets<b class="num">${E(sum(foutFree)+sum(mb)+sum(yb))}</b></div></div></div>
+  <p class="note">Alles auf einen Monat umgerechnet: Jahresposten zählen mit einem Zwölftel.${foutFree.length<fout.length?' Fixe Posten, die einem Budget zugeordnet sind, stecken schon im Budget.':''}</p>`;
   const sec=(title,arr,fn)=>arr.length?`<h2>${title} <small>${E(sum(arr))}/Monat</small></h2><div class="card">${arr.map(fn).join('')}</div>`:'';
-  const fixRow=f=>`<button class="row" data-item="${esc(f.id)}"><div class="t"><b>${esc(f.name)}</b><small>${E(f.amt)} ${esc(CYC[f.cyc].l)}${f.cat&&f.cat!==f.name&&f.dir!=='in'&&budView!=='cat'?' · '+esc(f.cat):''}${f.inv&&invName(f.inv)?' → '+esc(invName(f.inv)):''}${acc==='all'&&S.accounts.length>1?' · '+esc(accOf(f.acc)?.name||''):''}${f.end?' · bis '+esc(f.end.split('-').reverse().join('/')):''}</small></div><span class="num ${f.dir==='in'?'pos':''}">${E(perMonth(f))}</span></button>`;
+  const fixRow=f=>`<button class="row" data-item="${esc(f.id)}"><div class="t"><b>${esc(f.name)}</b><small>${E(f.amt)} ${esc(CYC[f.cyc].l)}${f.cat&&f.cat!==f.name&&f.dir!=='in'&&budView!=='cat'?' · '+esc(f.cat):''}${f.budget&&itemOf(f.budget)?' · Budget '+esc(itemOf(f.budget).name):''}${f.inv&&invName(f.inv)?' → '+esc(invName(f.inv)):''}${acc==='all'&&S.accounts.length>1?' · '+esc(accOf(f.acc)?.name||''):''}${f.end?' · bis '+esc(f.end.split('-').reverse().join('/')):''}</small></div><span class="num ${f.dir==='in'?'pos':''}">${E(perMonth(f))}</span></button>`;
   h+=`<div class="seg" style="margin-top:14px"><button data-bv="kind" aria-pressed="${budView==='kind'}">Nach Art</button><button data-bv="cat" aria-pressed="${budView==='cat'}">Nach Kategorie</button></div>`;
   if(budView==='cat'&&its.length){const out=its.filter(i=>!(i.kind==='fix'&&i.dir==='in'));
     const groups={};out.forEach(i=>{const c=i.cat||NOCAT;(groups[c]=groups[c]||[]).push(i)});
@@ -319,7 +322,7 @@ function vMore(){const y=T.getFullYear(),m=T.getMonth();
 function render(){renderHead();$('view').innerHTML={home:vHome,tx:vTx,bud:vBud,inv:vInv,more:vMore}[tab]();
   if(tab==='more'&&$('file'))$('file').onchange=importFile;
   const days=S.lastBackup?(Date.now()-S.lastBackup)/864e5:999;
-  if(tab==='home'&&(S.tx.length+S.items.length>10)&&days>30&&!sessionStorage.getItem('bk')){sessionStorage.setItem('bk',1);setTimeout(()=>toast('Tipp: Unter „Konten“ kannst du eine Sicherung speichern.'),600)}}
+  if(tab==='home'&&(S.tx.length+S.items.length>10)&&days>30&&!sessionStorage.getItem('bk')){sessionStorage.setItem('bk',1);setTimeout(()=>{if(!ov.classList.contains('on'))toast('Tipp: Unter „Konten“ kannst du eine Sicherung speichern.')},600)}}
 
 /* ================= Formulare ================= */
 const ov=$('ov'),sh=$('sheet');
@@ -363,16 +366,17 @@ function itemForm(it,presetKind){const n=!it;
   <div class="two"><div><label for="ia">Betrag in €</label>${amtField('ia',it.amt)}</div>
   <div id="cycw"><label for="ic">Rhythmus</label><select id="ic">${Object.entries(CYC).map(([k,v])=>`<option value="${k}"${k===it.cyc?' selected':''}>${v.l}</option>`).join('')}</select></div></div>
   <div id="catw"><label for="icat">Kategorie</label><select id="icat">${catOpts(it.cat)}</select><input id="icatn" placeholder="Name der Kategorie" hidden style="margin-top:8px" autocomplete="off"></div>
+  <div id="budw"><label for="ib">Budget</label><select id="ib"><option value="">Keins</option>${S.items.filter(b=>(b.kind==='month'||b.kind==='year')&&b.id!==it.id).map(b=>`<option value="${esc(b.id)}"${b.id===it.budget?' selected':''}>${esc(b.name)} (${b.kind==='month'?'Monat':'Jahr'}${S.accounts.length>1?', '+esc(accOf(b.acc)?.name||''):''})</option>`).join('')}</select><p class="note" style="margin:4px 0 0">Der Betrag zählt dann gegen dieses Budget, zum Beispiel Netflix gegen „Freizeit“.</p></div>
   <div id="invw"${S.inv.length?'':' data-none="1"'}><label for="iv">In Anlage einzahlen</label><select id="iv">${invOpts(it.inv)}</select><p class="note" style="margin:4px 0 0">Zum Beispiel ein Sparplan: Jede Fälligkeit wird im Topf als Einzahlung gezählt.</p></div>
   <div class="two" id="datew"><div><label for="is">Erstmals fällig</label><input id="is" type="month" value="${esc(it.start)}"></div><div><label for="ie">Endet (optional)</label><input id="ie" type="month" value="${esc(it.end||'')}"></div></div>
   <div${S.accounts.length>1?'':' hidden'}><label for="ik">Konto</label><select id="ik">${accOpts(it.acc)}</select></div>
   ${btns(n,`data-delitem="${esc(it.id)}"`)}</form>`,()=>{const amt=readAmt('ia');if(amt==null)return;
     let cat=$('icat').value;if(cat==='__new'){cat=$('icatn').value.trim();if(cat&&!S.cats.includes(cat))S.cats.push(cat)}
     const v={id:it.id||uid(),kind,name:$('in').value.trim(),amt,acc:$('ik').value,cat:kind==='fix'&&dir==='in'?'':cat};
-    if(kind==='fix'){Object.assign(v,{dir,cyc:$('ic').value,start:$('is').value||ym(cy,cm),end:$('ie').value||'',inv:dir==='out'?$('iv').value:''})}
+    if(kind==='fix'){Object.assign(v,{dir,cyc:$('ic').value,start:$('is').value||ym(cy,cm),end:$('ie').value||'',inv:dir==='out'?$('iv').value:'',budget:dir==='out'?$('ib').value:''})}
     if(n)S.items.push(v);else S.items=S.items.map(x=>x.id===v.id?v:x);close();save();toast('Gespeichert')});
   const upd=()=>{sh.querySelectorAll('[data-k]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.k===kind));sh.querySelectorAll('[data-d]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.d===dir));
-    $('dirw').hidden=$('cycw').hidden=$('datew').hidden=kind!=='fix';$('invw').hidden=kind!=='fix'||dir!=='out'||!S.inv.length;$('catw').hidden=kind==='fix'&&dir==='in';
+    $('dirw').hidden=$('cycw').hidden=$('datew').hidden=kind!=='fix';$('invw').hidden=kind!=='fix'||dir!=='out'||!S.inv.length;$('catw').hidden=kind==='fix'&&dir==='in';$('budw').hidden=kind!=='fix'||dir!=='out'||!S.items.some(b=>b.kind==='month'||b.kind==='year');
     $('in').placeholder=kind==='fix'?(dir==='in'?'z. B. Gehalt':'z. B. Miete, Netflix'):kind==='month'?'z. B. Lebensmittel':'z. B. Urlaub, Geschenke';
     $('khelp').textContent=kind==='fix'?'Wird automatisch im gewählten Rhythmus gezählt, ohne dass du es buchst.':kind==='month'?'Obergrenze pro Monat. Ausgaben, die du diesem Budget zuordnest, zählen dagegen.':'Obergrenze fürs ganze Jahr, z. B. für Urlaub. Ausgaben zählen von Januar bis Dezember dagegen.'};
   sh.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{kind=b.dataset.k;upd()});
@@ -476,7 +480,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
   if(d.editinv)return invForm(S.inv.find(i=>i.id===d.editinv));
   if(d.delentry){const iv=S.inv.find(i=>i.id===d.id);withUndo('Eintrag gelöscht',()=>{iv.log=iv.log.filter(x=>x.id!==d.delentry)});return invDetail(d.id)}
   if(d.deltx){close();return withUndo('Buchung gelöscht',()=>{S.tx=S.tx.filter(t=>t.id!==d.deltx)})}
-  if(d.delitem){close();const used=S.tx.filter(t=>t.budget===d.delitem).length;return withUndo(used?`Gelöscht. ${used} Buchungen sind jetzt ohne Budget.`:'Gelöscht',()=>{S.items=S.items.filter(i=>i.id!==d.delitem);S.tx.forEach(t=>{if(t.budget===d.delitem)t.budget=''})})}
+  if(d.delitem){close();const used=S.tx.filter(t=>t.budget===d.delitem).length;return withUndo(used?`Gelöscht. ${used} Buchungen sind jetzt ohne Budget.`:'Gelöscht',()=>{S.items=S.items.filter(i=>i.id!==d.delitem);S.tx.forEach(t=>{if(t.budget===d.delitem)t.budget=''});S.items.forEach(i=>{if(i.budget===d.delitem)i.budget=''})})}
   if(d.delcat!=null){const c=d.delcat;close();return withUndo('Kategorie gelöscht',()=>{S.cats=S.cats.filter(x=>x!==c);S.items.forEach(i=>{if(i.cat===c)i.cat=''})})}
   if(d.delinv){close();return withUndo('Topf gelöscht',()=>{S.inv=S.inv.filter(i=>i.id!==d.delinv);[...S.tx,...S.items].forEach(o=>{if(o.inv===d.delinv)o.inv=''})})}
   if(d.delacc){const id=d.delacc;const to=$('amv')?$('amv').value:S.accounts.find(a=>a.id!==id).id;close();
